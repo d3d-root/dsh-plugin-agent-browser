@@ -52,6 +52,48 @@ async function collectTools() {
   return ctx.registered
 }
 
+/**
+ * Контекст с настоящим по форме веб-сервером DSH 0.3.
+ *
+ * В 0.3 у маршрута появилось поле `auth`. Если его не передать, веб-слой DSH
+ * отвечает 401 ещё до обработчика плагина — именно так мост «пропал» после
+ * обновления. Тест ловит это по факту регистрации, не дожидаясь живого DSH.
+ */
+function fakeWebContext() {
+  const routes = []
+  const ctx = fakeContext()
+  ctx.reflect = {
+    get(name) {
+      if (name !== 'webServer') return undefined
+      return {
+        register(route) {
+          routes.push(route)
+          return () => {}
+        },
+        getOrigin: () => 'http://127.0.0.1:51234',
+        tapIndex: () => () => {},
+      }
+    },
+  }
+  return { ctx, routes }
+}
+
+test('маршрут моста объявлен анонимным — иначе DSH 0.3 отвечает 401', async () => {
+  const { apply } = await import('../lib/index.js')
+  const { ctx, routes } = fakeWebContext()
+  apply(ctx, { ...TEST_CONFIG, allowChatSwitch: false })
+  // Регистрация транспорта асинхронная: ждём появления маршрута, но не вечно.
+  for (let i = 0; i < 100 && routes.length === 0; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  assert.equal(routes.length, 1, 'маршрут моста не зарегистрирован')
+  assert.equal(
+    routes[0].auth,
+    'anonymous',
+    'без auth: "anonymous" веб-слой DSH 0.3 отклоняет запросы моста (401)',
+  )
+})
+
 test('apply регистрирует инструменты и не падает', async () => {
   const tools = await collectTools()
   assert.ok(tools.length >= 35, `инструментов ${tools.length}, ожидалось не меньше 35`)
