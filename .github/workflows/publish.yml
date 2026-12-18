@@ -96,13 +96,27 @@ jobs:
 
       # Главная проверка: npm мог ответить успехом, но не опубликовать.
       # Смотрим в реестр — там ли версия.
+      #
+      # Запрос идёт напрямую в registry.npmjs.org с обходом кэша. `npm view`
+      # здесь не годится: он держит собственный кэш, и 2.3.0 уже была в
+      # реестре, когда `npm view` ещё отвечал «нет» — релиз выглядел упавшим
+      # без причины. Публикация может обрабатываться несколько минут, поэтому
+      # ждём до пяти.
       - name: Проверить, что версия в реестре
         id: verify
         run: |
           VERSION="$(node -p "require('./package.json').version")"
           echo "Проверяю dsh-plugin-agent-browser@$VERSION в реестре"
-          for i in 1 2 3 4 5 6; do
-            if npm view "dsh-plugin-agent-browser@$VERSION" version > /dev/null 2>&1; then
+          for i in $(seq 1 20); do
+            if node -e "
+              const version = process.argv[1];
+              fetch('https://registry.npmjs.org/dsh-plugin-agent-browser?t=' + Date.now(), {
+                headers: { 'cache-control': 'no-cache' },
+              })
+                .then((response) => response.json())
+                .then((data) => process.exit(data?.versions?.[version] ? 0 : 1))
+                .catch(() => process.exit(1));
+            " "$VERSION"; then
               echo "Версия $VERSION опубликована"
               echo "published=yes" >> "$GITHUB_OUTPUT"
               exit 0
